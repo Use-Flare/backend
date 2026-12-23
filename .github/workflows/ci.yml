@@ -14,10 +14,16 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Validate Docker Compose configuration
+      
+      - name: Smoke Test Docker Compose & Healthchecks
         if: hashFiles('docker-compose.yml') != ''
-        run: docker compose config -q
+        run: |
+          cp .env.example .env
+          docker compose config -q
+          docker compose up -d --wait --wait-timeout 90
+          docker compose ps
+          docker compose down -v
+
 
       # --- Гілка перевірок для Node.js / TypeScript ---
       - name: Setup Node.js
