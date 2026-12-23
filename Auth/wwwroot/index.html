@@ -1,0 +1,25 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pulse</title>
+<style>body{background:#121528;color:white;max-width:420px;margin:12vh auto;padding:24px;font:18px system-ui}input,button{padding:14px;border:0;border-radius:10px;font:inherit;margin:6px 0;width:100%;box-sizing:border-box}button{background:#7af3ce;cursor:pointer}</style>
+<h1>Pulse</h1><p id="message">Открой ссылку из письма или перейди в <a style="color:#7af3ce" href="/swagger">Swagger</a>.</p>
+<form hidden><input type="password" placeholder="Новый пароль" minlength="8" maxlength="128" required><button>Подтвердить</button></form>
+<script>
+const [action,token]=location.hash.slice(1).split('=');
+history.replaceState(null,'','/');
+const form=document.querySelector('form'), input=document.querySelector('input'), msg=document.querySelector('p');
+if(['confirm','reset'].includes(action)&&token){
+ form.hidden=false;
+ input.hidden=input.disabled=action==='confirm';
+ msg.textContent=input.hidden?'Подтверди свой email':'Введи новый пароль от 8 символов';
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  try{
+   const body=input.hidden?{token}:{token,password:input.value};
+   const r=await fetch('/auth/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   form.hidden=r.ok;
+   msg.textContent=r.ok?'Готово! Теперь можно войти.':'Проверь данные или запроси новое письмо.';
+  }catch{msg.textContent='Ошибка сети. Попробуй ещё раз.'}
+ }
+}
+</script></html>

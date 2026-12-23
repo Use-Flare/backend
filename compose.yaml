@@ -1,0 +1,80 @@
+name: pulse
+x-mq: &mq
+  MQ_HOST: rabbit
+  MQ_USER: pulse
+  MQ_PASS: ${MQ_PASS:?Missing MQ_PASS}
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: pulse
+      POSTGRES_USER: pulse
+      POSTGRES_PASSWORD: ${DB_PASS:?Missing DB_PASS}
+    volumes: ["pg:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U pulse -d pulse"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  rabbit:
+    image: rabbitmq:4
+    hostname: rabbit
+    environment:
+      RABBITMQ_DEFAULT_USER: pulse
+      RABBITMQ_DEFAULT_PASS: ${MQ_PASS}
+    volumes: ["mq:/var/lib/rabbitmq"]
+    healthcheck:
+      test: ["CMD","rabbitmq-diagnostics","-q","ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+  auth:
+    build: {context: ., args: {SERVICE: Auth}}
+    ports: ["127.0.0.1:5101:8080"]
+    environment:
+      <<: *mq
+      DB: Host=db;Database=pulse;Username=pulse;Password=${DB_PASS}
+      JWT_KEY: ${JWT_KEY:?Missing JWT_KEY}
+      PUBLIC_URL: ${PUBLIC_URL}
+    depends_on:
+      db: {condition: service_healthy}
+      rabbit: {condition: service_healthy}
+  mailer:
+    build: {context: ., args: {SERVICE: Mailer}}
+    environment:
+      <<: *mq
+      MAIL_MODE: ${MAIL_MODE}
+      RESEND_KEY: ${RESEND_KEY}
+      MAIL_FROM: ${MAIL_FROM}
+    volumes: ["./inbox:/app/inbox"]
+    depends_on:
+      rabbit: {condition: service_healthy}
+  media:
+    build: {context: ., args: {SERVICE: Media}}
+    ports: ["127.0.0.1:5102:8080"]
+    environment:
+      AUTH_URL: http://auth:8080
+    volumes: ["audio:/app/tracks"]
+    depends_on: [auth]
+  payments:
+    build: {context: ., args: {SERVICE: Payments}}
+    ports: ["127.0.0.1:5103:8080"]
+    environment:
+      LIQPAY_KEY: ${LIQPAY_KEY:?Missing LIQPAY_KEY}
+  tests:
+    profiles: [test]
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    working_dir: /src
+    volumes: ["./tests:/src:ro", "./inbox:/inbox:ro"]
+    environment:
+      AUTH: http://auth:8080
+      MEDIA: http://media:8080
+      PAYMENTS: http://payments:8080
+      LIQPAY_KEY: ${LIQPAY_KEY}
+      MAIL_MODE: ${MAIL_MODE}
+      INBOX: /inbox
+    command: sh -c "cp -r /src /tmp/check && cd /tmp/check && dotnet run"
+volumes:
+  pg:
+  mq:
+  audio:

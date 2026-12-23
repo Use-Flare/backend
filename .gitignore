@@ -1,0 +1,9 @@
+.env
+.vs/
+.idea/
+bin/
+obj/
+inbox/
+tracks/
+*.user
+*.dump

@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/tests/">
+    <Project Path="tests/Smoke.csproj" />
+  </Folder>
+  <Project Path="Auth/Auth.csproj" />
+  <Project Path="Mailer/Mailer.csproj" />
+  <Project Path="Media/Media.csproj" />
+  <Project Path="Payments/Payments.csproj" />
+</Solution>
