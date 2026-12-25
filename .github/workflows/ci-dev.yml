@@ -1,0 +1,36 @@
+name: Backend Dev CI (.NET 10)
+
+on:
+  pull_request:
+    branches: [ dev ]
+  push:
+    branches: [ dev ]
+
+jobs:
+  dotnet-ci:
+    name: Restore, Build, Test & Compose Smoke (.NET 10)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout dev branch
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore dependencies (Pulse.slnx)
+        run: dotnet restore Pulse.slnx
+
+      - name: Build solution (Release)
+        run: dotnet build Pulse.slnx --configuration Release --no-restore
+
+      - name: Run Unit & Integration Tests
+        run: dotnet test Pulse.slnx --configuration Release --no-build --verbosity normal
+
+      - name: Validate compose.yaml & .env.example
+        if: hashFiles('compose.yaml') != ''
+        run: |
+          if [ -f .env.example ]; then cp .env.example .env; fi
+          docker compose -f compose.yaml config -q
