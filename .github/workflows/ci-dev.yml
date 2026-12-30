@@ -29,8 +29,17 @@ jobs:
       - name: Run Unit & Integration Tests
         run: dotnet test Pulse.slnx --configuration Release --no-build --verbosity normal
 
-      - name: Validate compose.yaml & .env.example
+      - name: Smoke Test Compose, Private Bucket & Persistence (OPS-005)
         if: hashFiles('compose.yaml') != ''
         run: |
-          if [ -f .env.example ]; then cp .env.example .env; fi
+          cp .env.example .env
           docker compose -f compose.yaml config -q
+          docker compose -f compose.yaml up -d --wait db redis rabbit minio minio-init
+          docker compose -f compose.yaml ps
+          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:9000/flare-media/nonexistent-private-file.mp3)
+          echo "Anonymous access HTTP code: $HTTP_CODE"
+          if [ "$HTTP_CODE" != "403" ]; then echo "Expected 403 Forbidden for private bucket!"; exit 1; fi
+          docker compose -f compose.yaml restart minio redis db
+          docker compose -f compose.yaml up -d --wait db redis rabbit minio
+          docker compose -f compose.yaml down -v
+
