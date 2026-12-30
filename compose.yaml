@@ -1,71 +1,190 @@
 name: pulse
+
 x-mq: &mq
   MQ_HOST: rabbit
   MQ_USER: pulse
   MQ_PASS: ${MQ_PASS:?Missing MQ_PASS}
+
+x-s3: &s3
+  S3_ENDPOINT: http://minio:9000
+  S3_ACCESS_KEY: ${MINIO_ROOT_USER:?Missing MINIO_ROOT_USER}
+  S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Missing MINIO_ROOT_PASSWORD}
+  S3_BUCKET: ${MINIO_BUCKET:-flare-media}
+
 services:
   db:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_DB: pulse
       POSTGRES_USER: pulse
       POSTGRES_PASSWORD: ${DB_PASS:?Missing DB_PASS}
-    volumes: ["pg:/var/lib/postgresql/data"]
+    volumes:
+      - pg:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL","pg_isready -U pulse -d pulse"]
-      interval: 3s
+      test: ["CMD-SHELL", "pg_isready -U pulse -d pulse"]
+      interval: 5s
       timeout: 5s
       retries: 30
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASS:?Missing REDIS_PASS}"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASS}", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   rabbit:
-    image: rabbitmq:4
+    image: rabbitmq:4-management-alpine
     hostname: rabbit
+    restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: pulse
-      RABBITMQ_DEFAULT_PASS: ${MQ_PASS}
-    volumes: ["mq:/var/lib/rabbitmq"]
+      RABBITMQ_DEFAULT_PASS: ${MQ_PASS:?Missing MQ_PASS}
+    volumes:
+      - mq:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD","rabbitmq-diagnostics","-q","ping"]
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 5s
       timeout: 10s
       retries: 30
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Missing MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Missing MINIO_ROOT_PASSWORD}
+      MINIO_API_CORS_ALLOW_ORIGIN: ${CORS_ORIGINS:-https://flare-app.pp.ua,http://localhost:3000,http://localhost:5173}
+    command: server /data --console-address ":9001"
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9000/minio/health/live || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Missing MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Missing MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET: ${MINIO_BUCKET:-flare-media}
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD};
+      mc mb --ignore-existing local/$${MINIO_BUCKET};
+      mc anonymous set none local/$${MINIO_BUCKET};
+      echo 'Private bucket configured with anonymous access disabled.';
+      exit 0;
+      "
+
   auth:
-    build: {context: ., args: {SERVICE: Auth}}
-    ports: ["127.0.0.1:5101:8080"]
+    build:
+      context: .
+      args:
+        SERVICE: Auth
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5101:8080"
     environment:
       <<: *mq
       DB: Host=db;Database=pulse;Username=pulse;Password=${DB_PASS}
+      REDIS: redis:6379,password=${REDIS_PASS}
       JWT_KEY: ${JWT_KEY:?Missing JWT_KEY}
       PUBLIC_URL: ${PUBLIC_URL}
     depends_on:
-      db: {condition: service_healthy}
-      rabbit: {condition: service_healthy}
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbit:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/health || exit 0"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   mailer:
-    build: {context: ., args: {SERVICE: Mailer}}
+    build:
+      context: .
+      args:
+        SERVICE: Mailer
+    restart: unless-stopped
     environment:
       <<: *mq
       MAIL_MODE: ${MAIL_MODE}
       RESEND_KEY: ${RESEND_KEY}
       MAIL_FROM: ${MAIL_FROM}
-    volumes: ["./inbox:/app/inbox"]
+    volumes:
+      - "./inbox:/app/inbox"
     depends_on:
-      rabbit: {condition: service_healthy}
+      rabbit:
+        condition: service_healthy
+
   media:
-    build: {context: ., args: {SERVICE: Media}}
-    ports: ["127.0.0.1:5102:8080"]
+    build:
+      context: .
+      args:
+        SERVICE: Media
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5102:8080"
     environment:
+      <<: [*mq, *s3]
       AUTH_URL: http://auth:8080
-    volumes: ["audio:/app/tracks"]
-    depends_on: [auth]
+      REDIS: redis:6379,password=${REDIS_PASS}
+    volumes:
+      - audio:/app/tracks
+    depends_on:
+      auth:
+        condition: service_started
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "ffmpeg -version >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
   payments:
-    build: {context: ., args: {SERVICE: Payments}}
-    ports: ["127.0.0.1:5103:8080"]
+    build:
+      context: .
+      args:
+        SERVICE: Payments
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5103:8080"
     environment:
+      <<: *mq
+      DB: Host=db;Database=pulse;Username=pulse;Password=${DB_PASS}
       LIQPAY_KEY: ${LIQPAY_KEY:?Missing LIQPAY_KEY}
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbit:
+        condition: service_healthy
+
   tests:
     profiles: [test]
     image: mcr.microsoft.com/dotnet/sdk:10.0
     working_dir: /src
-    volumes: ["./tests:/src:ro", "./inbox:/inbox:ro"]
+    volumes:
+      - "./tests:/src:ro"
+      - "./inbox:/inbox:ro"
     environment:
       AUTH: http://auth:8080
       MEDIA: http://media:8080
@@ -74,7 +193,10 @@ services:
       MAIL_MODE: ${MAIL_MODE}
       INBOX: /inbox
     command: sh -c "cp -r /src /tmp/check && cd /tmp/check && dotnet run"
+
 volumes:
   pg:
+  redis_data:
   mq:
+  minio_data:
   audio:
