@@ -54,7 +54,7 @@ services:
       timeout: 10s
       retries: 30
 
-    minio:
+  minio:
     image: cgr.dev/chainguard/minio:latest
     restart: unless-stopped
     environment:
@@ -91,7 +91,6 @@ services:
       echo 'Private bucket configured with anonymous access disabled.';
       exit 0;
       "
-
 
   auth:
     build:
@@ -182,7 +181,7 @@ services:
 
   tests:
     profiles: [test]
-    image: mcr.microsoft.com/dotnet/sdk:10.0
+    image: https://microsoft.com
     working_dir: /src
     volumes:
       - "./tests:/src:ro"
