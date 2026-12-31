@@ -181,7 +181,7 @@ services:
 
   tests:
     profiles: [test]
-    image: https://microsoft.com
+    image: mcr.microsoft.com/dotnet/sdk:10.0
     working_dir: /src
     volumes:
       - "./tests:/src:ro"
