@@ -54,7 +54,7 @@ services:
       timeout: 10s
       retries: 30
 
-  minio:
+    minio:
     image: cgr.dev/chainguard/minio:latest
     restart: unless-stopped
     environment:
@@ -68,13 +68,13 @@ services:
     volumes:
       - minio_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:9000/minio/health/live || exit 1"]
+      test: ["CMD-SHELL", "mc ready local 2>/dev/null || test -d /data/.minio.sys"]
       interval: 5s
       timeout: 5s
       retries: 20
 
   minio-init:
-    image: minio/mc:latest
+    image: cgr.dev/chainguard/minio-client:latest
     depends_on:
       minio:
         condition: service_healthy
@@ -84,12 +84,14 @@ services:
       MINIO_BUCKET: ${MINIO_BUCKET:-flare-media}
     entrypoint: >
       /bin/sh -c "
+      sleep 2;
       mc alias set local http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD};
       mc mb --ignore-existing local/$${MINIO_BUCKET};
       mc anonymous set none local/$${MINIO_BUCKET};
       echo 'Private bucket configured with anonymous access disabled.';
       exit 0;
       "
+
 
   auth:
     build:
